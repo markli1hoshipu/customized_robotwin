@@ -5,6 +5,8 @@ import subprocess
 sys.path.append("./")
 sys.path.append(f"./policy")
 sys.path.append("./description/utils")
+from script.bench_script.setup_paths import setup_paths
+setup_paths()
 from envs import CONFIGS_PATH
 from envs.utils.create_actor import UnStableError
 
@@ -140,11 +142,23 @@ def get_embodiment_config(robot_file):
     return embodiment_args
 
 class ModelClient:
-    def __init__(self, host='localhost', port=9999, timeout=30):
+    # Attributes that deploy_policy.py reads directly (not as methods).
+    # Mirrored on the client side because the server's RPC dispatch only
+    # supports method calls, and `model.x is None` cannot be satisfied by a
+    # callable proxy.
+    _MIRRORED_DEFAULTS = {"observation_window": None}
+
+    def __init__(self, host='localhost', port=9999, timeout=30, **mirrored):
         self.host = host
         self.port = port
         self.timeout = timeout
         self.sock = None
+        # Local mirrors. `mirrored` kwargs (e.g. pi0_step) are forwarded to
+        # client-side attributes so deploy_policy can read them without RPC.
+        for k, v in self._MIRRORED_DEFAULTS.items():
+            object.__setattr__(self, k, v)
+        for k, v in mirrored.items():
+            object.__setattr__(self, k, v)
         self._connect()
 
     def _connect(self):
@@ -216,6 +230,32 @@ class ModelClient:
         response = self._send_recv({"cmd": func_name, "obs": obs})
         return response['res']
 
+    def __getattr__(self, name):
+        # __getattr__ only fires for missing attributes, so mirrored fields
+        # set via object.__setattr__ are untouched.
+        if name.startswith("_") or name in {"host", "port", "timeout", "sock"}:
+            raise AttributeError(name)
+
+        def _proxy(*args, **kwargs):
+            if kwargs:
+                raise TypeError("ModelClient RPC does not support kwargs")
+            if len(args) == 0:
+                obs = None
+            elif len(args) == 1:
+                obs = args[0]
+            else:
+                # Multi-arg → wrap in dict; server unpacks with `_args` key.
+                obs = {"_args": list(args)}
+            result = self.call(func_name=name, obs=obs)
+            # Update client-side mirrors after methods that change state.
+            if name == "reset_obsrvationwindows" or name == "reset_model":
+                object.__setattr__(self, "observation_window", None)
+            elif name == "update_observation_window":
+                # Sentinel: any non-None value satisfies `is None` checks.
+                object.__setattr__(self, "observation_window", True)
+            return result
+        return _proxy
+
     def close(self):
         """Close the connection"""
         if self.sock:
@@ -251,8 +291,12 @@ def main(usr_args):
 
     get_model = eval_function_decorator(policy_name, "get_model", conda_env=policy_conda_env)
 
-    with open(f"./task_config/{task_config}.yml", "r", encoding="utf-8") as f:
-        args = yaml.load(f.read(), Loader=yaml.FullLoader)
+    if os.getenv("ROBOTWIN_BENCH_TASK") == "bench":
+        with open(f"{os.getenv('BENCH_ROOT')}/bench_task_config/{task_config}.yml", "r", encoding="utf-8") as f:
+            args = yaml.load(f.read(), Loader=yaml.FullLoader)
+    else:
+        with open(f"./task_config/{task_config}.yml", "r", encoding="utf-8") as f:
+            args = yaml.load(f.read(), Loader=yaml.FullLoader)
 
     args['task_name'] = task_name
     args["task_config"] = task_config
@@ -335,11 +379,15 @@ def main(usr_args):
 
     st_seed = 100000 * (1 + seed)
     suc_nums = []
-    test_num = 100
+    test_num = int(os.environ.get("EVAL_TEST_NUM", 100))
     topk = 1
 
     # model = get_model(usr_args)
-    model = ModelClient(port=port)
+    # Mirror config-derived attributes that deploy_policy reads directly.
+    model_mirrored = {}
+    if "pi0_step" in usr_args:
+        model_mirrored["pi0_step"] = usr_args["pi0_step"]
+    model = ModelClient(port=port, **model_mirrored)
     st_seed, suc_num = eval_policy(task_name,
                                    TASK_ENV,
                                    args,
@@ -401,6 +449,10 @@ def eval_policy(task_name,
             try:
                 TASK_ENV.setup_demo(now_ep_num=now_id, seed=now_seed, is_test=True, **args)
                 episode_info = TASK_ENV.play_once()
+                if episode_info is None:
+                    # Bench tasks don't `return self.info` from play_once;
+                    # use the env's info dict directly.
+                    episode_info = getattr(TASK_ENV, "info", {"info": {}})
                 TASK_ENV.close_env()
             except UnStableError as e:
                 print(" -------------")

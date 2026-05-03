@@ -4,6 +4,7 @@
 #!/usr/bin/python3
 """
 import json
+import os
 import sys
 import jax
 import numpy as np
@@ -31,14 +32,14 @@ class PI0:
         self.model_name = model_name
         self.checkpoint_id = checkpoint_id
 
-        specified_path = f"policy/pi0/checkpoints/{self.train_config_name}/{self.model_name}/{self.checkpoint_id}/assets/"
+        specified_path = f"policy/pi05/checkpoints/{self.train_config_name}/{self.model_name}/{self.checkpoint_id}/assets/"
         entries = os.listdir(specified_path)
         assets_id = entries[0]
 
         config = _config.get_config(self.train_config_name)
         self.policy = _policy_config.create_trained_policy(
             config,
-            f"policy/pi0/checkpoints/{self.train_config_name}/{self.model_name}/{self.checkpoint_id}",
+            f"policy/pi05/checkpoints/{self.train_config_name}/{self.model_name}/{self.checkpoint_id}",
             robotwin_repo_id=assets_id,
             )
         print("loading model success!")
@@ -85,3 +86,8 @@ class PI0:
         self.instruction = None
         self.observation_window = None
         print("successfully unset obs and language intruction")
+
+    # Server proxies methods by attribute lookup; eval client calls
+    # `reset_model` whereas deploy_policy.py keeps the legacy typo. Alias.
+    def reset_model(self):
+        self.reset_obsrvationwindows()

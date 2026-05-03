@@ -136,9 +136,21 @@ def load_task_instructions(task_name: str) -> Dict[str, Any]:
         bench_root / "bench_description" / "task_instructions" / f"{task_name}.json"
     )
     if bench_instruction_path.exists():
-        file_path = str(bench_instruction_path)
-    else:
-        file_path = os.path.join(parent_directory, f"../task_instruction/{task_name}.json")
+        with open(str(bench_instruction_path), "r") as f:
+            return json.load(f)
+
+    # Bench tasks without a dedicated templated json fall back to the
+    # one-line entry in plain_instructions.json (scene-keyed).
+    plain_path = bench_root / "bench_description" / "plain_instructions.json"
+    if plain_path.exists():
+        with open(str(plain_path), "r") as f:
+            plain = json.load(f)
+        for scene_tasks in plain.values():
+            if task_name in scene_tasks:
+                instr = scene_tasks[task_name]
+                return {"seen": [instr], "unseen": [instr]}
+
+    file_path = os.path.join(parent_directory, f"../task_instruction/{task_name}.json")
     with open(file_path, "r") as f:
         task_data = json.load(f)
     return task_data

@@ -159,8 +159,14 @@ class ModelServer:
                     if not callable(method):
                         raise AttributeError(f"No model method named '{cmd}'")
 
-                    # Call method with or without obs
-                    result = method(obs) if obs is not None else method()
+                    # Call method with or without obs. ModelClient may pack
+                    # multi-arg invocations as `{"_args": [...]}`; unpack.
+                    if isinstance(obs, dict) and "_args" in obs:
+                        result = method(*obs["_args"])
+                    elif obs is not None:
+                        result = method(obs)
+                    else:
+                        result = method()
                     response = {"res": result}
 
                     # Serialize response and send back with length header

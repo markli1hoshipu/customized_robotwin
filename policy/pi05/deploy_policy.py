@@ -1,13 +1,13 @@
 import numpy as np
-import torch
-import dill
 import os, sys
 
 current_file_path = os.path.abspath(__file__)
 parent_directory = os.path.dirname(current_file_path)
 sys.path.append(parent_directory)
 
-from pi_model import *
+# pi_model imports jax/openpi which are only available in the pi05 .venv
+# (server side). Defer the import so the client side can load this module
+# without those deps.
 
 
 # Encode observation for the model
@@ -23,6 +23,7 @@ def encode_obs(observation):
 
 
 def get_model(usr_args):
+    from pi_model import PI0
     train_config_name, model_name, checkpoint_id, pi0_step = (usr_args["train_config_name"], usr_args["model_name"],
                                                               usr_args["checkpoint_id"], usr_args["pi0_step"])
     return PI0(train_config_name, model_name, checkpoint_id, pi0_step)
