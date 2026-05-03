@@ -179,11 +179,11 @@ def main(usr_args):
 
     st_seed = 100000 * (1 + seed)
     suc_nums = []
-    test_num = 1
+    test_num = usr_args.get("test_num", 1)
     topk = 1
 
     model = get_model(usr_args)
-    st_seed, suc_num = eval_policy(task_name,
+    st_seed, suc_num, per_episode_metrics = eval_policy(task_name,
                                    TASK_ENV,
                                    args,
                                    model,
@@ -195,15 +195,57 @@ def main(usr_args):
 
     topk_success_rate = sorted(suc_nums, reverse=True)[:topk]
 
+    # Aggregate collision metrics
+    n_eps = max(len(per_episode_metrics), 1)
+    n_succ = sum(1 for m in per_episode_metrics if m.get("success"))
+    rob_furn = sum((m.get("collision_metrics") or {}).get("robot_to_furniture", 0) for m in per_episode_metrics)
+    rob_static = sum((m.get("collision_metrics") or {}).get("robot_to_static_object", 0) for m in per_episode_metrics)
+    tgt_static = sum((m.get("collision_metrics") or {}).get("target_to_static_object", 0) for m in per_episode_metrics)
+    n_eps_with_any_collision = sum(
+        1 for m in per_episode_metrics
+        if any((m.get("collision_metrics") or {}).get(k, 0) > 0
+               for k in ("robot_to_furniture", "robot_to_static_object", "target_to_static_object"))
+    )
+    n_succ_no_collision = sum(
+        1 for m in per_episode_metrics
+        if m.get("success") and not any((m.get("collision_metrics") or {}).get(k, 0) > 0
+               for k in ("robot_to_furniture", "robot_to_static_object", "target_to_static_object"))
+    )
+    summary = {
+        "task_name": args.get("task_name"),
+        "task_config": args.get("task_config"),
+        "ckpt_setting": args.get("ckpt_setting"),
+        "instruction_type": instruction_type,
+        "test_num": test_num,
+        "successes": n_succ,
+        "success_rate": n_succ / n_eps,
+        "robot_to_furniture_count": rob_furn,
+        "robot_to_static_object_count": rob_static,
+        "target_to_static_object_count": tgt_static,
+        "robot_to_furniture_rate": rob_furn / n_eps,
+        "robot_to_static_object_rate": rob_static / n_eps,
+        "target_to_static_object_rate": tgt_static / n_eps,
+        "episodes_with_any_collision": n_eps_with_any_collision,
+        "any_collision_rate": n_eps_with_any_collision / n_eps,
+        "success_rate_no_collision": n_succ_no_collision / n_eps,
+        "success_rate_with_collision_allowed": n_succ / n_eps,
+    }
+
     file_path = os.path.join(save_dir, f"_result.txt")
     with open(file_path, "w") as file:
         file.write(f"Timestamp: {current_time}\n\n")
         file.write(f"Instruction Type: {instruction_type}\n\n")
-        # file.write(str(task_reward) + '\n')
         file.write("\n".join(map(str, np.array(suc_nums) / test_num)))
+        file.write("\n\n=== Collision-aware metrics ===\n")
+        for k, v in summary.items():
+            file.write(f"{k}: {v}\n")
+
+    metrics_json_path = os.path.join(save_dir, "_metrics.json")
+    with open(metrics_json_path, "w") as fjson:
+        json.dump({"summary": summary, "episodes": per_episode_metrics}, fjson, indent=2)
 
     print(f"Data has been saved to {file_path}")
-    # return task_reward
+    print(f"Per-episode metrics saved to {metrics_json_path}")
 
 
 def eval_policy(task_name,
@@ -224,16 +266,33 @@ def eval_policy(task_name,
     now_id = 0
     succ_seed = 0
     suc_test_seed_list = []
+    episode_info = {"info": {}}  # default for seed-loaded path that skips play_once
 
     policy_name = args["policy_name"]
     eval_func = eval_function_decorator(policy_name, "eval")
     reset_func = eval_function_decorator(policy_name, "reset_model")
+
+    # Pre-collected eval seeds: BENCH_ROOT/eval_seeds/<task>/<task_config>.txt
+    seeds_to_use = None
+    seed_idx = 0
+    _bench_root = os.environ.get("BENCH_ROOT")
+    if _bench_root and args.get("task_config"):
+        _seed_file = os.path.join(_bench_root, "eval_seeds", args["task_name"], f"{args['task_config']}.txt")
+        if os.path.exists(_seed_file):
+            with open(_seed_file) as _f:
+                seeds_to_use = [int(s) for s in _f.read().split()]
+            print(f"\033[36m[seeds] using {len(seeds_to_use)} pre-collected seeds from {_seed_file}\033[0m")
+            test_num = min(test_num, len(seeds_to_use))
+            expert_check = False  # seeds were pre-validated by precollect_eval_seeds.py
+            st_seed = seeds_to_use[0]
 
     now_seed = st_seed
     task_total_reward = 0
     clear_cache_freq = args["clear_cache_freq"]
 
     args["eval_mode"] = True
+
+    per_episode_metrics = []
 
     while succ_seed < test_num:
         render_freq = args["render_freq"]
@@ -340,6 +399,15 @@ def eval_policy(task_name,
         if TASK_ENV.eval_video_path is not None:
             TASK_ENV._del_eval_video_ffmpeg()
 
+        # Capture collision metrics BEFORE close_env (which may reset env state)
+        episode_metrics = {"episode_index": TASK_ENV.test_num, "seed": now_seed, "success": bool(succ)}
+        try:
+            if hasattr(TASK_ENV, "get_collision_metrics") and getattr(TASK_ENV, "enable_collision_metrics", False):
+                episode_metrics["collision_metrics"] = TASK_ENV.get_collision_metrics()
+        except Exception as _e:
+            episode_metrics["collision_metrics_error"] = str(_e)
+        per_episode_metrics.append(episode_metrics)
+
         if succ:
             TASK_ENV.suc += 1
             print("\033[92mSuccess!\033[0m")
@@ -359,9 +427,15 @@ def eval_policy(task_name,
             f"Success rate: \033[96m{TASK_ENV.suc}/{TASK_ENV.test_num}\033[0m => \033[95m{round(TASK_ENV.suc/TASK_ENV.test_num*100, 1)}%\033[0m, current seed: \033[90m{now_seed}\033[0m\n"
         )
         # TASK_ENV._take_picture()
-        now_seed += 1
+        if seeds_to_use is not None:
+            seed_idx += 1
+            if seed_idx >= len(seeds_to_use):
+                break
+            now_seed = seeds_to_use[seed_idx]
+        else:
+            now_seed += 1
 
-    return now_seed, TASK_ENV.suc
+    return now_seed, TASK_ENV.suc, per_episode_metrics
 
 
 def parse_args_and_config():
