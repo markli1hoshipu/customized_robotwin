@@ -396,7 +396,8 @@ def main(usr_args):
                                    test_num=test_num,
                                    video_size=video_size,
                                    instruction_type=instruction_type,
-                                   policy_conda_env=policy_conda_env)
+                                   policy_conda_env=policy_conda_env,
+                                   save_dir=str(save_dir))
     suc_nums.append(suc_num)
 
     topk_success_rate = sorted(suc_nums, reverse=True)[:topk]
@@ -420,7 +421,8 @@ def eval_policy(task_name,
                 test_num=100,
                 video_size=None,
                 instruction_type=None,
-                policy_conda_env=None):
+                policy_conda_env=None,
+                save_dir=None):
     print(f"\033[34mTask Name: {args['task_name']}\033[0m")
     print(f"\033[34mPolicy Name: {args['policy_name']}\033[0m")
 
@@ -538,7 +540,7 @@ def eval_policy(task_name,
             TASK_ENV._set_eval_video_ffmpeg(ffmpeg)
 
         succ = False
-        model.call(func_name='reset_model')
+        model.reset_model()
         while TASK_ENV.take_action_cnt < TASK_ENV.step_lim:
             observation = TASK_ENV.get_obs()
             eval_func(TASK_ENV, model, observation)
@@ -554,6 +556,22 @@ def eval_policy(task_name,
             print("\033[92mSuccess!\033[0m")
         else:
             print("\033[91mFail!\033[0m")
+
+        # Per-episode log: success + collision metrics
+        if save_dir is not None:
+            ep_record = {
+                "episode": TASK_ENV.test_num,
+                "seed": now_seed,
+                "success": succ,
+                "instruction": getattr(TASK_ENV, "instruction", None),
+                "task_config": args.get("task_config"),
+                "obstacle_density": args.get("domain_randomization", {}).get("obstacle_density", 0),
+            }
+            if getattr(TASK_ENV, "enable_collision_metrics", False):
+                ep_record["collision_metrics"] = TASK_ENV.get_collision_metrics()
+            ep_log_path = os.path.join(save_dir, "_episodes.jsonl")
+            with open(ep_log_path, "a") as _f:
+                _f.write(json.dumps(ep_record) + "\n")
 
         now_id += 1
         TASK_ENV.close_env(clear_cache=((succ_seed + 1) % clear_cache_freq == 0))

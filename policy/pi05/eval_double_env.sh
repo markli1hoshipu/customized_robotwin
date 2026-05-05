@@ -55,6 +55,17 @@ PI05_VENV="$(pwd)/policy/pi05/.venv"
     export PYTHONWARNINGS=ignore::UserWarning
     export XLA_PYTHON_CLIENT_PREALLOCATE=false
     export XLA_PYTHON_CLIENT_MEM_FRACTION=0.85
+    # RTX 5080 (Blackwell, CC 12.0) requires ptxas >= 12.8. The venv ships
+    # 12.6 which doesn't support CC 12.0. Prepend a newer ptxas to PATH if
+    # available (conda pkg cache on TRT nodes).
+    for _ptxas_dir in \
+        /shared_work/miniconda3/pkgs/cuda-nvcc-tools-12.8.93-hbdd6827_3/bin \
+        /shared_work/miniconda3/pkgs/cuda-nvcc-tools-13.2.78-h4f1e1d6_0/bin; do
+        if [ -x "${_ptxas_dir}/ptxas" ]; then
+            export PATH="${_ptxas_dir}:${PATH}"
+            break
+        fi
+    done
     # `exec` replaces this subshell's bash process with python so that
     # ${SERVER_PID} points to python directly (otherwise `set -e` inhibits
     # bash's exec-optimization, leaving python reparented to init when we

@@ -36,8 +36,9 @@ def filter_instructions(instructions: List[str], episode_params: Dict[str, str])
         non_arm_params = set(stripped_episode_params.keys()) - arm_params
 
         # Accept if we have exact match OR if the only missing parameters are arm parameters
-        if set(placeholders) == set(stripped_episode_params.keys()) or (
-                # Special case: accept if the only difference is missing arm parameters
+        # OR if the instruction has no placeholders at all (fixed-text instruction)
+        if (not placeholders) or \
+                set(placeholders) == set(stripped_episode_params.keys()) or (
                 arm_params and set(placeholders).union(arm_params) == set(stripped_episode_params.keys()) and
                 not arm_params.intersection(set(placeholders))):
             filtered_instructions.append(instruction)

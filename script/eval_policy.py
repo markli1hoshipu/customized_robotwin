@@ -179,7 +179,7 @@ def main(usr_args):
 
     st_seed = 100000 * (1 + seed)
     suc_nums = []
-    test_num = 1
+    test_num = int(os.environ.get("EVAL_TEST_NUM", 1))
     topk = 1
 
     model = get_model(usr_args)
