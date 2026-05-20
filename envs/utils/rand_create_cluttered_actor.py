@@ -603,7 +603,7 @@ def rand_create_cluttered_actor(
 
 def create_cluttered_urdf_obj(scene, pose: sapien.Pose, modelname: str, scale=1.0, fix_root_link=True) -> Actor:
     scene, pose = preprocess(scene, pose)
-    modeldir = Path("assets") / modelname
+    modeldir = Path(os.environ["BENCH_ROOT"]) / "assets" / modelname
 
     loader: sapien.URDFLoader = scene.create_urdf_loader()
     loader.scale = scale

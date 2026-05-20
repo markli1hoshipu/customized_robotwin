@@ -777,7 +777,7 @@ def create_sapien_urdf_obj(
 ) -> ArticulationActor:
     scene, pose = preprocess(scene, pose)
 
-    modeldir = Path("assets") / "objects" / modelname
+    modeldir = Path(os.environ["BENCH_ROOT"]) / "assets" / "objects" / modelname
     if modelid is not None:
         model_list = [model for model in modeldir.iterdir() if model.is_dir() and model.name != "visual"]
 
